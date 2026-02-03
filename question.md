@@ -1,0 +1,1 @@
+the red spinning circle is a bit hard to visualize. please add spokes to the circle. I want 3 spokes placed equal distance apart and they should be all different colors but still visible on screen. additionally, please have the entire first circle of the text be red and for one of the spokes to be pointed in the direction of the text at all times (no other spokes - just one).
