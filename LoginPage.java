@@ -15,6 +15,7 @@ public class LoginPage extends JFrame implements ActionListener, KeyListener {
     private JLabel titleLabel;
     private JPanel mainPanel;
     private AnimatedTextLabel animatedLabel;
+    private SpinningCircle spinningCircle;
     private Timer animationTimer;
     
     
@@ -213,15 +214,10 @@ public class LoginPage extends JFrame implements ActionListener, KeyListener {
             
             // NEW: Add spinning red circle in the center
             int circleSize = 50;  // Size of the circle (adjustable)
-            SpinningCircle spinningCircle = new SpinningCircle();
-            // Position in the center of the main panel
-            spinningCircle.setBounds(
-                (mainPanel.getWidth() - circleSize) / 2,
-                (mainPanel.getHeight() - circleSize) / 2,
-                circleSize,
-                circleSize
-            );
+            spinningCircle = new SpinningCircle(animatedLabel);
             mainPanel.add(spinningCircle);
+            // Position in the center of the main panel (defer until layout sizes are known)
+            SwingUtilities.invokeLater(() -> centerSpinningCircle(circleSize));
             
             // Start animation (updated to also animate the circle)
             startAnimation();
@@ -258,20 +254,37 @@ public class LoginPage extends JFrame implements ActionListener, KeyListener {
                 animatedLabel.updateAnimation();
                 animatedLabel.repaint();
                 // NEW: Update and repaint the spinning circle for animation
-                if (mainPanel.getComponentCount() > 1) {  // Ensure circle exists
-                    SpinningCircle circle = (SpinningCircle) mainPanel.getComponent(1);
-                    circle.updateAngle();
-                    circle.repaint();
+                if (spinningCircle != null) {
+                    spinningCircle.updateAngle();
+                    spinningCircle.repaint();
                 }
             }
         });
         animationTimer.start();
     }
 
+    private void centerSpinningCircle(int circleSize) {
+        if (spinningCircle == null || mainPanel == null) return;
+        int x = (mainPanel.getWidth() - circleSize) / 2;
+        int y = (mainPanel.getHeight() - circleSize) / 2;
+        spinningCircle.setBounds(x, y, circleSize, circleSize);
+    }
+
     // NEW: Custom class for the spinning red circle
     private static class SpinningCircle extends JComponent {
+        private final JComponent target;
         private double angle = 0.0;  // Rotation angle for spinning effect
         private final int spinSpeed = 5;  // Degrees per timer tick (adjust for faster/slower spin)
+        private final Color[] spokeColors = new Color[] {
+            new Color(255, 255, 255),   // white
+            new Color(0, 255, 255),     // cyan
+            new Color(255, 255, 0)      // yellow
+        };
+
+        public SpinningCircle(JComponent target) {
+            this.target = target;
+            setOpaque(false);
+        }
         
         // Method to update the spin angle
         public void updateAngle() {
@@ -291,13 +304,72 @@ public class LoginPage extends JFrame implements ActionListener, KeyListener {
             int height = getHeight();
             int centerX = width / 2;
             int centerY = height / 2;
-            
-            // Apply rotation around the center
-            g2d.rotate(Math.toRadians(angle), centerX, centerY);
-            
-            // Draw red circle
+
+            // Draw red circle (solid fill)
             g2d.setColor(Color.RED);
-            g2d.fillOval(0, 0, width, height);  // Full red circle
+            g2d.fillOval(0, 0, width - 1, height - 1);
+
+            // Add a rotating highlight arc so the "spin" is visible even if the fill is uniform.
+            int pad = Math.max(2, Math.min(width, height) / 10);
+            g2d.setColor(new Color(255, 255, 255, 140));
+            g2d.setStroke(new BasicStroke(
+                Math.max(2f, Math.min(width, height) / 10f),
+                BasicStroke.CAP_ROUND,
+                BasicStroke.JOIN_ROUND
+            ));
+            g2d.drawArc(pad, pad, width - 2 * pad, height - 2 * pad, (int) angle, 60);
+
+            // Compute the angle that points from the circle center to the animated text.
+            double pointerAngleRad = Math.toRadians(angle); // fallback
+            Container parent = getParent();
+            if (parent != null && target != null && target.getParent() != null) {
+                try {
+                    Point circleCenterOnParent = SwingUtilities.convertPoint(this, centerX, centerY, parent);
+                    Point targetCenterOnParent = SwingUtilities.convertPoint(
+                        target,
+                        target.getWidth() / 2,
+                        target.getHeight() / 2,
+                        parent
+                    );
+                    pointerAngleRad = Math.atan2(
+                        targetCenterOnParent.y - circleCenterOnParent.y,
+                        targetCenterOnParent.x - circleCenterOnParent.x
+                    );
+                } catch (IllegalComponentStateException ignored) {
+                    // Keep fallback angle if components aren't in a stable state yet.
+                }
+            }
+
+            // Draw 3 spokes equally spaced; the first always points at the text.
+            float spokeStroke = Math.max(2f, Math.min(width, height) / 10f);
+            float pointerStroke = spokeStroke + 1f;
+            int radius = (int) (Math.min(width, height) * 0.48);
+
+            for (int i = 0; i < 3; i++) {
+                double spokeAngle = pointerAngleRad + i * (2.0 * Math.PI / 3.0);
+                int x2 = centerX + (int) Math.round(Math.cos(spokeAngle) * radius);
+                int y2 = centerY + (int) Math.round(Math.sin(spokeAngle) * radius);
+
+                g2d.setColor(spokeColors[i % spokeColors.length]);
+                g2d.setStroke(new BasicStroke(
+                    i == 0 ? pointerStroke : spokeStroke,
+                    BasicStroke.CAP_ROUND,
+                    BasicStroke.JOIN_ROUND
+                ));
+                g2d.drawLine(centerX, centerY, x2, y2);
+
+                // Add a small arrowhead only for the pointer spoke.
+                if (i == 0) {
+                    int arrowLen = Math.max(6, Math.min(width, height) / 6);
+                    double arrowWing = Math.toRadians(25);
+                    int ax1 = x2 - (int) Math.round(Math.cos(spokeAngle - arrowWing) * arrowLen);
+                    int ay1 = y2 - (int) Math.round(Math.sin(spokeAngle - arrowWing) * arrowLen);
+                    int ax2 = x2 - (int) Math.round(Math.cos(spokeAngle + arrowWing) * arrowLen);
+                    int ay2 = y2 - (int) Math.round(Math.sin(spokeAngle + arrowWing) * arrowLen);
+                    g2d.drawLine(x2, y2, ax1, ay1);
+                    g2d.drawLine(x2, y2, ax2, ay2);
+                }
+            }
             
             g2d.dispose();
         }
@@ -399,6 +471,7 @@ public class LoginPage extends JFrame implements ActionListener, KeyListener {
         private int rotationCount = 0;
         private int redCharCount = 0;
         private boolean reversingRed = false;
+        private boolean firstLoopAllRed = true;
         private Random random = new Random();
         private Color[] originalColors;
         
@@ -484,6 +557,15 @@ public class LoginPage extends JFrame implements ActionListener, KeyListener {
         
         private void completeRotation() {
             rotationCount++;
+
+            // Requirement: the entire first loop around the screen stays red.
+            if (firstLoopAllRed) {
+                firstLoopAllRed = false;
+                redCharCount = 0;
+                reversingRed = false;
+                updateTextColors();
+                return;
+            }
             
             if (!reversingRed) {
                 // Increase red characters
@@ -503,6 +585,13 @@ public class LoginPage extends JFrame implements ActionListener, KeyListener {
         }
         
         private void updateTextColors() {
+            if (firstLoopAllRed) {
+                for (int i = 0; i < text.length(); i++) {
+                    originalColors[i] = Color.RED;
+                }
+                return;
+            }
+
             for (int i = 0; i < text.length(); i++) {
                 if (i < redCharCount) {
                     originalColors[i] = Color.RED;
